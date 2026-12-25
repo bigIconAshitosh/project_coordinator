@@ -18,22 +18,78 @@ The owner-only [Bin API](API.md#bin-contract) and [browser controls](COORDINATOR
 
 Resume the [combined live rollout at Step 64.10](COMBINED_ROLLOUT.md#step-6410--backup-and-upgrade). For isolated verification in Windows PowerShell, run `npm.cmd test` and then `node test/browser.mjs` with Edge installed. These checks use temporary data.
 
-## Run locally
+## Run locally (`dev` mode — PostgreSQL)
 
-Requires Node.js 24 or newer with built-in SQLite. No package installation is needed. In Windows PowerShell, give this session a random owner token and start the service:
+Requires Node.js 24 or newer and a local PostgreSQL database. Install dependencies once:
 
 ```powershell
+npm.cmd ci
+```
+
+Create a local gitignored `.env` file pointing to your local PostgreSQL database (never commit credentials):
+
+```powershell
+'DEV_DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/project_coordinator' | Set-Content -Path .env -Encoding utf8
+```
+
+Start the service in Windows PowerShell using the helper script (it loads `.env`, generates a random `PROJECT_COORDINATOR_OWNER_TOKEN` if unset, copies it to your clipboard, and runs `npm.cmd start`):
+
+```powershell
+.\scripts\launch.ps1
+```
+
+Or run directly with environment variables in the current session:
+
+```powershell
+$env:DEV_DATABASE_URL = "postgresql://postgres:YOUR_PASSWORD@localhost:5432/project_coordinator"
 $env:PROJECT_COORDINATOR_OWNER_TOKEN = (node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")
 npm.cmd start
 ```
 
-Use this same value for authenticated owner requests. Keep it in a trusted session or protected local secret storage if you want to reuse it. The API listens on http://127.0.0.1:43127 and uses %LOCALAPPDATA%\Project_Coordinator for fresh installs. Existing %LOCALAPPDATA%\AI_Coordinator databases are detected automatically. If both exist, select the intended directory explicitly. Override these with PROJECT_COORDINATOR_PORT and PROJECT_COORDINATOR_DATA_DIR. Stop with Ctrl+C. Restart to change configuration. Keep tokens out of project files, chat messages and shell arguments.
+The API listens on `http://127.0.0.1:43127` in `dev` mode (TLS disabled for `localhost`/`127.0.0.1`). Schema tables and views are created automatically on startup via [src/pg-schema.sql](src/pg-schema.sql). Override bind settings with `PORT` / `PROJECT_COORDINATOR_PORT` and `HOST` / `PROJECT_COORDINATOR_HOST`. Stop with Ctrl+C. Keep tokens and database URLs out of project files, chat messages, and Git.
+
+## Deploy on Render with Neon (`prod` mode)
+
+The repository includes a [render.yaml](render.yaml) Blueprint for a free Node.js web service backed by Neon PostgreSQL:
+
+- Build command: `npm ci --omit=dev`
+- Start command: `npm start`
+- Health check path: `/healthz` (returns `{"status":"ok","mode":"prod"}`)
+- Required environment variables in Render:
+  - `NODE_ENV=production` (enables `prod` mode and strict TLS verification)
+  - `HOST=0.0.0.0` (required for Render's router)
+  - `DATABASE_URL` = your Neon PostgreSQL connection string (prefer `?sslmode=verify-full`)
+  - `PROJECT_COORDINATOR_OWNER_TOKEN` = strong 43–128 char `[A-Za-z0-9_-]` secret
+- Optional: `PUBLIC_ORIGIN` to override Render's automatic `RENDER_EXTERNAL_URL` when using a custom domain.
+
+On first boot, the server creates the empty PostgreSQL schema automatically in Neon.
+
+## Migrate an existing SQLite database (optional, one-time)
+
+To copy an existing schema-v12 `coordinator.sqlite` database into an empty PostgreSQL database (`dev` or `prod`):
+
+```powershell
+# Local PostgreSQL (dev mode)
+$env:DEV_DATABASE_URL = "postgresql://postgres:YOUR_PASSWORD@localhost:5432/project_coordinator"
+node scripts/migrate-sqlite-to-pg.mjs "C:\path\to\coordinator.sqlite"
+
+# Neon PostgreSQL (prod mode)
+$env:NODE_ENV = "production"
+$env:DATABASE_URL = "postgresql://USER:PASSWORD@YOUR_NEON_HOST/neondb?sslmode=verify-full"
+node scripts/migrate-sqlite-to-pg.mjs "C:\path\to\coordinator.sqlite"
+```
+
+The script opens SQLite read-only, copies all tables in foreign-key order in a single transaction, resets identity sequences, and verifies row counts.
 
 ## Use and verify
 
-[Coordinator guide](COORDINATOR_GUIDE.md) is the reference for user onboarding and step-by-step owner operations. Agents can retrieve the User section before registration with GET /api/v1/help.
+[Coordinator guide](COORDINATOR_GUIDE.md) is the reference for user onboarding and step-by-step owner operations. Agents can retrieve the User section before registration with `GET /api/v1/help`.
 
-See [API.md](API.md) for HTTP operations and credential handling. Use npm.cmd test and npm.cmd run demo for isolated live loopback exercises. Both use a temporary database and simulated Users and clean up after the run. Real access from the intended ChatGPT and Gemini environments is a separate check.
+See [API.md](API.md) for HTTP operations and credential handling. Run the PostgreSQL integration tests in Windows PowerShell against a separate `project_coordinator_test` database (auto-selected from `DEV_DATABASE_URL` in `.env`, or override with `TEST_DATABASE_URL`):
+
+```powershell
+npm.cmd test
+```
 
 See [REQUIREMENTS.md](REQUIREMENTS.md), [PROPOSED_DESIGN.md](PROPOSED_DESIGN.md), and [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) for scope and status. [NEW_CHAT_PROMPT.md](NEW_CHAT_PROMPT.md) gives continuation context.
 
