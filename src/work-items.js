@@ -128,19 +128,19 @@ export async function linkWork(db, actor, projectId, sourceId, body) {
     if (kind === 'depends_on' || kind === 'blocks') {
       const [dependent, prerequisite] = kind === 'blocks' ? [targetId, sourceId] : [sourceId, targetId];
       const cycle = await db.get(
-        `WITH RECURSIVE reachable(id) AS (
+        `WITH RECURSIVE edges(from_id, to_id) AS (
+           SELECT "sourceId", "targetId" FROM work_links WHERE "projectId"=? AND kind='depends_on'
+           UNION ALL
+           SELECT "targetId", "sourceId" FROM work_links WHERE "projectId"=? AND kind='blocks'
+           UNION ALL
+           SELECT "parentId", id FROM active_work WHERE "projectId"=? AND "parentId" IS NOT NULL AND type IN ('task','part','feature')
+         ),
+         reachable(id) AS (
            SELECT ?::text
            UNION
-           SELECT l."targetId" FROM work_links l JOIN reachable r ON l."sourceId"=r.id
-           WHERE l."projectId"=? AND l.kind='depends_on'
-           UNION
-           SELECT l."sourceId" FROM work_links l JOIN reachable r ON l."targetId"=r.id
-           WHERE l."projectId"=? AND l.kind='blocks'
-           UNION
-           SELECT w.id FROM active_work w JOIN reachable r ON w."parentId"=r.id
-           WHERE w."projectId"=? AND w.type IN ('task','part','feature')
+           SELECT e.to_id FROM edges e JOIN reachable r ON e.from_id=r.id
          ) SELECT 1 FROM reachable WHERE id=?`,
-        prerequisite, projectId, projectId, projectId, dependent
+        projectId, projectId, projectId, prerequisite, dependent
       );
       requireThat(!cycle, 409, 'Dependency would create a cycle');
     }
