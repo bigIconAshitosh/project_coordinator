@@ -1,8 +1,7 @@
 import { createServer } from 'node:http';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
-import { atomic, openStore } from './db.js';
+import { atomic, openStore, resolveDatabaseConfig } from './db.js';
 import { binDetail, deletionCheck, listBin, moveToBin, restore } from './bin.js';
 import { humanStatus, cleanupInvitations, decideRegistration, invite, redeem, registrationRequests } from './registration.js';
 import { decide, grant, removeAccess, requestAccess, requests, resolvePending, revokeUser } from './access.js';
@@ -19,209 +18,214 @@ import { createTrace, decideRecord, getRecord, recordHistory, records, saveRecor
 import { testCase, testCases, saveCase, newRun, runDetails, runs, retryCase, saveResult, finalizeExecution, finalizeRun } from './testing.js';
 
 function testRead(action) {
-  return (c, project, ...ids) => {
-    projectAccess(c.db,c.actor,project);
-    return [200, action(c.db,project,...ids,c.query)];
+  return async (c, project, ...ids) => {
+    await projectAccess(c.db, c.actor, project);
+    return [200, await action(c.db, project, ...ids, c.query)];
   };
 }
 
 function testWrite(status, action) {
   return async (c, project, ...ids) => {
     const body = await c.body(256 * 1024);
-    const actor = c.authenticate();
-    projectAccess(c.db,actor,project);
-    return [status, action(c.db,actor,project,...ids,body)];
+    const actor = await c.authenticate();
+    await projectAccess(c.db, actor, project);
+    return [status, await action(c.db, actor, project, ...ids, body)];
   };
 }
 
 const routes = [
-  ['GET', /^\/projects\/([\w-]+)\/(work-items|test-cases|test-runs)\/([\w-]+)\/deletion-check$/, (c,project,resource,id) =>
-    [200,deletionCheck(c.db,project,id,resource)], true],
-  ['GET', /^\/projects\/([\w-]+)\/records\/([\w-]+)\/deletion-check$/, (c,project,id) =>
-    [200,deletionCheck(c.db,project,id)], true],
-  ['POST', /^\/projects\/([\w-]+)\/bin$/, async (c,project) =>
-    moveToBin(c.db,c.actor,project,await c.body(),c.request.headers['idempotency-key']), true],
-  ['GET', /^\/bin$/, c => [200,listBin(c.db,c.query)], true],
-  ['GET', /^\/bin\/([\w-]+)$/, (c,id) => [200,binDetail(c.db,id,c.query)], true],
-  ['POST', /^\/bin\/([\w-]+)\/restore$/, (c,id) => restore(c.db,c.actor,id), true],
+  ['GET', /^\/projects\/([\w-]+)\/(work-items|test-cases|test-runs)\/([\w-]+)\/deletion-check$/, async (c, project, resource, id) =>
+    [200, await deletionCheck(c.db, project, id, resource)], true],
+  ['GET', /^\/projects\/([\w-]+)\/records\/([\w-]+)\/deletion-check$/, async (c, project, id) =>
+    [200, await deletionCheck(c.db, project, id)], true],
+  ['POST', /^\/projects\/([\w-]+)\/bin$/, async (c, project) =>
+    moveToBin(c.db, c.actor, project, await c.body(), c.request.headers['idempotency-key']), true],
+  ['GET', /^\/bin$/, async c => [200, await listBin(c.db, c.query)], true],
+  ['GET', /^\/bin\/([\w-]+)$/, async (c, id) => [200, await binDetail(c.db, id, c.query)], true],
+  ['POST', /^\/bin\/([\w-]+)\/restore$/, async (c, id) => restore(c.db, c.actor, id), true],
   ['POST', /^\/projects\/([\w-]+)\/work-items\/([\w-]+)\/transition$/, async (c, project, id) => {
     const body = await c.body();
-    const actor = c.authenticate();
-    projectAccess(c.db,actor,project);
-    requireThat(Object.keys(body).every(key => ['action','revision'].includes(key)),400,'Unexpected field');
-    return atomic(c.db, () => {
-      const item = getWork(c.db,project,id);
+    const actor = await c.authenticate();
+    await projectAccess(c.db, actor, project);
+    requireThat(Object.keys(body).every(key => ['action', 'revision'].includes(key)), 400, 'Unexpected field');
+    return atomic(c.db, async () => {
+      const item = await getWork(c.db, project, id);
       if (body.revision !== item.revision) {
-        const gate = completion(c.db,item);
-        return [409,{...gate,blocked:true,canComplete:false,itemId:id,revision:item.revision,
-          blockers:[{code:'revision_conflict',itemId:id,message:'Work item changed. Fetch its latest revision'},...gate.blockers]}];
+        const gate = await completion(c.db, item);
+        return [409, {
+          ...gate, blocked: true, canComplete: false, itemId: id, revision: item.revision,
+          blockers: [{ code: 'revision_conflict', itemId: id, message: 'Work item changed. Fetch its latest revision' }, ...gate.blockers]
+        }];
       }
-      const result = transitionWork(c.db,actor,item,body.action);
-      return [result.blocked ? 409 : 200,result];
+      const result = await transitionWork(c.db, actor, item, body.action);
+      return [result.blocked ? 409 : 200, result];
     });
   }],
   ['DELETE', /^\/projects\/([\w-]+)\/work-items\/([\w-]+)\/links$/, async (c, project, id) => {
     const body = await c.body();
-    const actor = c.authenticate();
-    projectAccess(c.db,actor,project);
-    return [200,removeWorkLink(c.db,actor,project,id,body)];
+    const actor = await c.authenticate();
+    await projectAccess(c.db, actor, project);
+    return [200, await removeWorkLink(c.db, actor, project, id, body)];
   }],
   ['GET', /^\/projects\/([\w-]+)\/test-cases$/, testRead(testCases)],
-  ['GET', /^\/projects\/([\w-]+)\/test-cases\/([\w-]+)$/, testRead((db,p,id,query) => {
+  ['GET', /^\/projects\/([\w-]+)\/test-cases\/([\w-]+)$/, testRead((db, p, id, query) => {
     const value = query.get('revision');
     const revision = value === null ? null : Number(value);
-    requireThat(revision === null || Number.isSafeInteger(revision) && revision > 0,400,'Invalid revision');
-    return testCase(db,p,id,revision);
+    requireThat(revision === null || Number.isSafeInteger(revision) && revision > 0, 400, 'Invalid revision');
+    return testCase(db, p, id, revision);
   })],
-  ['POST', /^\/projects\/([\w-]+)\/test-cases$/, testWrite(201,(db,actor,p,body) => saveCase(db,actor,p,null,body))],
-  ['POST', /^\/projects\/([\w-]+)\/test-cases\/([\w-]+)\/revisions$/, testWrite(201,saveCase)],
+  ['POST', /^\/projects\/([\w-]+)\/test-cases$/, testWrite(201, (db, actor, p, body) => saveCase(db, actor, p, null, body))],
+  ['POST', /^\/projects\/([\w-]+)\/test-cases\/([\w-]+)\/revisions$/, testWrite(201, saveCase)],
   ['GET', /^\/projects\/([\w-]+)\/test-runs$/, testRead(runs)],
   ['GET', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)$/, testRead(runDetails)],
-  ['POST', /^\/projects\/([\w-]+)\/test-runs$/, testWrite(201,newRun)],
-  ['POST', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)\/executions$/, testWrite(201,retryCase)],
-  ['PUT', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)\/executions\/([\w-]+)\/steps\/(\d+)$/, testWrite(200,(db,actor,p,run,id,step,body) => saveResult(db,actor,p,run,id,Number(step),body))],
-  ['POST', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)\/executions\/([\w-]+)\/finalize$/, testWrite(200,finalizeExecution)],
-  ['POST', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)\/finalize$/, testWrite(200,finalizeRun)],
-  ['GET', /^\/projects\/([\w-]+)\/records$/, (c, project) => {
-    projectAccess(c.db,c.actor,project);
-    return [200, records(c.db,project,c.query)];
+  ['POST', /^\/projects\/([\w-]+)\/test-runs$/, testWrite(201, newRun)],
+  ['POST', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)\/executions$/, testWrite(201, retryCase)],
+  ['PUT', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)\/executions\/([\w-]+)\/steps\/(\d+)$/, testWrite(200, (db, actor, p, run, id, step, body) => saveResult(db, actor, p, run, id, Number(step), body))],
+  ['POST', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)\/executions\/([\w-]+)\/finalize$/, testWrite(200, finalizeExecution)],
+  ['POST', /^\/projects\/([\w-]+)\/test-runs\/([\w-]+)\/finalize$/, testWrite(200, finalizeRun)],
+  ['GET', /^\/projects\/([\w-]+)\/records$/, async (c, project) => {
+    await projectAccess(c.db, c.actor, project);
+    return [200, await records(c.db, project, c.query)];
   }],
-  ['GET', /^\/projects\/([\w-]+)\/records\/([\w-]+)$/, (c, project, id) => {
-    projectAccess(c.db,c.actor,project);
-    return [200, getRecord(c.db,project,id)];
+  ['GET', /^\/projects\/([\w-]+)\/records\/([\w-]+)$/, async (c, project, id) => {
+    await projectAccess(c.db, c.actor, project);
+    return [200, await getRecord(c.db, project, id)];
   }],
-  ['GET', /^\/projects\/([\w-]+)\/records\/([\w-]+)\/history$/, (c, project, id) => {
-    projectAccess(c.db,c.actor,project);
-    return [200, recordHistory(c.db,project,id,c.query)];
+  ['GET', /^\/projects\/([\w-]+)\/records\/([\w-]+)\/history$/, async (c, project, id) => {
+    await projectAccess(c.db, c.actor, project);
+    return [200, await recordHistory(c.db, project, id, c.query)];
   }],
   ['POST', /^\/projects\/([\w-]+)\/records$/, async (c, project) => {
     const body = await c.body();
-    const actor = c.authenticate();
-    projectAccess(c.db,actor,project);
-    return [201, saveRecord(c.db,actor,project,null,body)];
+    const actor = await c.authenticate();
+    await projectAccess(c.db, actor, project);
+    return [201, await saveRecord(c.db, actor, project, null, body)];
   }],
   ['PATCH', /^\/projects\/([\w-]+)\/records\/([\w-]+)$/, async (c, project, id) => {
     const body = await c.body();
-    const actor = c.authenticate();
-    projectAccess(c.db,actor,project);
-    return [200, saveRecord(c.db,actor,project,id,body)];
+    const actor = await c.authenticate();
+    await projectAccess(c.db, actor, project);
+    return [200, await saveRecord(c.db, actor, project, id, body)];
   }],
   ['PUT', /^\/projects\/([\w-]+)\/records\/([\w-]+)\/decision$/, async (c, project, id) => {
     const body = await c.body();
-    return [200, decideRecord(c.db,c.actor,project,id,body)];
+    return [200, await decideRecord(c.db, c.actor, project, id, body)];
   }, true],
-  ['GET', /^\/projects\/([\w-]+)\/trace\/([\w-]+)$/, (c, project, id) => {
-    projectAccess(c.db,c.actor,project);
-    const page = traces(c.db,project,id,c.query);
-    return [200, {...page,tests:traceTests(c.db,project,id)}];
+  ['GET', /^\/projects\/([\w-]+)\/trace\/([\w-]+)$/, async (c, project, id) => {
+    await projectAccess(c.db, c.actor, project);
+    const page = await traces(c.db, project, id, c.query);
+    return [200, { ...page, tests: await traceTests(c.db, project, id) }];
   }],
   ['PUT', /^\/projects\/([\w-]+)\/trace\/([\w-]+)$/, async (c, project, id) => {
     const body = await c.body();
-    projectAccess(c.db,c.authenticate(),project);
-    return [200, createTrace(c.db,project,id,body)];
+    await projectAccess(c.db, await c.authenticate(), project);
+    return [200, await createTrace(c.db, project, id, body)];
   }],
-  ['GET', /^\/projects\/([\w-]+)\/work-assignees$/, (c, project) => {
-    projectAccess(c.db, c.actor, project);
-    return [200, [{ id: 'owner', name: 'Owner' }, ...c.db.prepare('SELECT a.id,a.displayName AS name FROM memberships m JOIN users a ON a.id=m.userId WHERE m.projectId=? AND a.revoked=0 ORDER BY a.displayName,a.id').all(project)]];
+  ['GET', /^\/projects\/([\w-]+)\/work-assignees$/, async (c, project) => {
+    await projectAccess(c.db, c.actor, project);
+    return [200, [
+      { id: 'owner', name: 'Owner' },
+      ...(await c.db.all('SELECT a.id,a."displayName" AS name FROM memberships m JOIN users a ON a.id=m."userId" WHERE m."projectId"=? AND a.revoked=0 ORDER BY a."displayName",a.id', project))
+    ]];
   }],
   ['PUT', /^\/projects\/([\w-]+)\/work-items\/([\w-]+)\/links$/, async (c, project, id) => {
     const body = await c.body();
-    const actor = c.authenticate();
-    projectAccess(c.db, actor, project);
-    return [200, linkWork(c.db, actor, project, id, body)];
+    const actor = await c.authenticate();
+    await projectAccess(c.db, actor, project);
+    return [200, await linkWork(c.db, actor, project, id, body)];
   }],
-  ['GET', /^\/projects\/([\w-]+)\/work-items$/, (c, project) => {
-    projectAccess(c.db, c.actor, project);
-    return [200, listWork(c.db, project, c.query)];
+  ['GET', /^\/projects\/([\w-]+)\/work-items$/, async (c, project) => {
+    await projectAccess(c.db, c.actor, project);
+    return [200, await listWork(c.db, project, c.query)];
   }],
   ['POST', /^\/projects\/([\w-]+)\/work-items$/, async (c, project) => {
     const body = await c.body();
-    const actor = c.authenticate();
-    projectAccess(c.db, actor, project);
-    return [201, createWork(c.db, actor, project, body)];
+    const actor = await c.authenticate();
+    await projectAccess(c.db, actor, project);
+    return [201, await createWork(c.db, actor, project, body)];
   }],
-  ['GET', /^\/projects\/([\w-]+)\/work-items\/([\w-]+)$/, (c, project, id) => {
-    projectAccess(c.db, c.actor, project);
-    const item = getWork(c.db, project, id);
-    const links = c.db.prepare('SELECT sourceId,targetId,kind FROM work_links WHERE projectId=? AND (sourceId=? OR targetId=?) ORDER BY kind,sourceId,targetId').all(project, id, id);
-    return [200, { ...item, links, completion:completion(c.db,item) }];
+  ['GET', /^\/projects\/([\w-]+)\/work-items\/([\w-]+)$/, async (c, project, id) => {
+    await projectAccess(c.db, c.actor, project);
+    const item = await getWork(c.db, project, id);
+    const links = await c.db.all('SELECT "sourceId","targetId",kind FROM work_links WHERE "projectId"=? AND ("sourceId"=? OR "targetId"=?) ORDER BY kind,"sourceId","targetId"', project, id, id);
+    return [200, { ...item, links, completion: await completion(c.db, item) }];
   }],
   ['PATCH', /^\/projects\/([\w-]+)\/work-items\/([\w-]+)$/, async (c, project, id) => {
     const body = await c.body();
-    const actor = c.authenticate();
-    projectAccess(c.db, actor, project);
-    return [200, updateWork(c.db, actor, project, id, body)];
+    const actor = await c.authenticate();
+    await projectAccess(c.db, actor, project);
+    return [200, await updateWork(c.db, actor, project, id, body)];
   }],
-  ['POST', /^\/projects$/, async c => [201, createProject(c.db, await c.body())], true],
-  ['GET', /^\/projects$/, c => [200, c.actor.owner
-    ? c.db.prepare('SELECT * FROM projects ORDER BY id').all()
-    : c.db.prepare('SELECT p.* FROM projects p JOIN memberships a ON p.id=a.projectId WHERE a.userId=? ORDER BY p.id').all(c.actor.id)]],
+  ['POST', /^\/projects$/, async c => [201, await createProject(c.db, await c.body())], true],
+  ['GET', /^\/projects$/, async c => [200, c.actor.owner
+    ? await c.db.all('SELECT * FROM projects ORDER BY id')
+    : await c.db.all('SELECT p.* FROM projects p JOIN memberships a ON p.id=a."projectId" WHERE a."userId"=? ORDER BY p.id', c.actor.id)]],
   ['GET', /^\/identity$/, c => [200, { ...c.actor, category: c.actor.owner ? 'owner' : 'user' }]],
-  ['GET', /^\/me\/profile$/, c => [200, myProfile(c.db,c.actor)]],
-  ['POST', /^\/invitations$/, async c => [201, invite(c.db, c.origin, await c.body())], true],
-  ['GET', /^\/registration-requests$/, c => [200, registrationRequests(c.db, c.query)], true],
-  ['PUT', /^\/registration-requests\/([\w-]+)\/decision$/, async (c, id) => [200, decideRegistration(c.db, id, await c.body())], true],
-  ['GET', /^\/access-requests$/, c => [200, requests(c.db, c.actor, c.query)]],
+  ['GET', /^\/me\/profile$/, async c => [200, await myProfile(c.db, c.actor)]],
+  ['POST', /^\/invitations$/, async c => [201, await invite(c.db, c.origin, await c.body())], true],
+  ['GET', /^\/registration-requests$/, async c => [200, await registrationRequests(c.db, c.query)], true],
+  ['PUT', /^\/registration-requests\/([\w-]+)\/decision$/, async (c, id) => [200, await decideRegistration(c.db, id, await c.body())], true],
+  ['GET', /^\/access-requests$/, async c => [200, await requests(c.db, c.actor, c.query)]],
   ['POST', /^\/access-requests$/, async c => {
     const body = await c.body();
-    const result = requestAccess(c.db, c.authenticate(), body);
+    const result = await requestAccess(c.db, await c.authenticate(), body);
     return [result.created ? 201 : 200, result.request];
   }],
-  ['PUT', /^\/access-requests\/([\w-]+)\/decision$/, async (c, id) => [200, decide(c.db, id, await c.body())], true],
-  ['GET', /^\/projects\/([\w-]+)\/summary$/, (c,id) => [200,projectSummary(c.db,c.actor,id)], true],
-  ['GET', /^\/projects\/([\w-]+)\/members$/, (c,id) => [200,projectMembers(c.db,c.actor,id)], true],
-  ['PUT', /^\/projects\/([\w-]+)\/members\/([\w-]+)$/, (c, project, user) => [200, atomic(c.db, () => {
-    const result = grant(c.db, project, user);
-    resolvePending(c.db, project, user, 'project');
+  ['PUT', /^\/access-requests\/([\w-]+)\/decision$/, async (c, id) => [200, await decide(c.db, id, await c.body())], true],
+  ['GET', /^\/projects\/([\w-]+)\/summary$/, async (c, id) => [200, await projectSummary(c.db, c.actor, id)], true],
+  ['GET', /^\/projects\/([\w-]+)\/members$/, async (c, id) => [200, await projectMembers(c.db, c.actor, id)], true],
+  ['PUT', /^\/projects\/([\w-]+)\/members\/([\w-]+)$/, async (c, project, user) => [200, await atomic(c.db, async () => {
+    const result = await grant(c.db, project, user);
+    await resolvePending(c.db, project, user, 'project');
     return result;
   })], true],
-  ['DELETE', /^\/projects\/([\w-]+)\/members\/([\w-]+)$/, (c, project, user) => [200, removeAccess(c.db, project, user)], true],
+  ['DELETE', /^\/projects\/([\w-]+)\/members\/([\w-]+)$/, async (c, project, user) => [200, await removeAccess(c.db, project, user)], true],
   ['POST', /^\/users$/, async c => {
     const body = await c.body();
-    return [201, atomic(c.db, () => registerUser(c.db, body))];
+    return [201, await atomic(c.db, () => registerUser(c.db, body))];
   }, true],
-  ['POST', /^\/users\/([\w-]+)\/credential-links$/, async (c, id) => [201, credentialLink(c.db, id, c.origin, await c.body())], true],
-  ['GET', /^\/users\/([\w-]+)\/credentials$/, (c, id) => [200, listCredentials(c.db, id)], true],
-  ['DELETE', /^\/users\/([\w-]+)\/credentials\/([\w-]+)$/, (c, id, credential) => [200, revokeCredential(c.db, id, credential)], true],
-  ['GET', /^\/users$/, c => [200, listUsers(c.db,c.query)], true],
-  ['GET', /^\/users\/([\w-]+)$/, (c,id) => [200,userDetails(c.db,id)], true],
-  ['PATCH', /^\/users\/([\w-]+)$/, async (c,id) => {
+  ['POST', /^\/users\/([\w-]+)\/credential-links$/, async (c, id) => [201, await credentialLink(c.db, id, c.origin, await c.body())], true],
+  ['GET', /^\/users\/([\w-]+)\/credentials$/, async (c, id) => [200, await listCredentials(c.db, id)], true],
+  ['DELETE', /^\/users\/([\w-]+)\/credentials\/([\w-]+)$/, async (c, id, credential) => [200, await revokeCredential(c.db, id, credential)], true],
+  ['GET', /^\/users$/, async c => [200, await listUsers(c.db, c.query)], true],
+  ['GET', /^\/users\/([\w-]+)$/, async (c, id) => [200, await userDetails(c.db, id)], true],
+  ['PATCH', /^\/users\/([\w-]+)$/, async (c, id) => {
     const body = await c.body();
-    return [200,atomic(c.db,()=>updateUser(c.db,id,body))];
+    return [200, await atomic(c.db, () => updateUser(c.db, id, body))];
   }, true],
-  ['POST', /^\/users\/([\w-]+)\/revoke$/, (c, id) => [200, revokeUser(c.db, id)], true],
-  ['POST', /^\/roles$/, async c => [201, createRole(c.db, await c.body(1024 * 1024))], true],
-  ['GET', /^\/roles\/catalog$/, c => [200, roleCatalog(c.db)], true],
-  ['GET', /^\/roles$/, c => {
-    const { responsibilitiesMarkdown, ...metadata } = findRole(c.db, c.query);
+  ['POST', /^\/users\/([\w-]+)\/revoke$/, async (c, id) => [200, await revokeUser(c.db, id)], true],
+  ['POST', /^\/roles$/, async c => [201, await createRole(c.db, await c.body(1024 * 1024))], true],
+  ['GET', /^\/roles\/catalog$/, async c => [200, await roleCatalog(c.db)], true],
+  ['GET', /^\/roles$/, async c => {
+    const { responsibilitiesMarkdown, ...metadata } = await findRole(c.db, c.query);
     return [200, c.actor.owner ? { ...metadata, responsibilitiesMarkdown } : metadata];
   }],
   ['PUT', /^\/projects\/([\w-]+)\/assignments\/([\w-]+)$/, async (c, project, user) => {
     const body = await c.body();
-    return [200, atomic(c.db, () => {
-      const result = assign(c.db, project, user, body);
-      resolvePending(c.db, project, user, 'role', result.roleId);
+    return [200, await atomic(c.db, async () => {
+      const result = await assign(c.db, project, user, body);
+      await resolvePending(c.db, project, user, 'role', result.roleId);
       return result;
     })];
   }, true],
-  ['GET', /^\/projects\/([\w-]+)\/roles$/, (c, project) => {
-    projectAccess(c.db, c.actor, project);
-    return [200, projectRoles(c.db, project)];
+  ['GET', /^\/projects\/([\w-]+)\/roles$/, async (c, project) => {
+    await projectAccess(c.db, c.actor, project);
+    return [200, await projectRoles(c.db, project)];
   }],
-  ['GET', /^\/projects\/([\w-]+)\/assignment$/, (c, project) => {
+  ['GET', /^\/projects\/([\w-]+)\/assignment$/, async (c, project) => {
     requireThat(!c.actor.owner, 403, 'User identity required');
-    const role = projectAccess(c.db, c.actor, project);
-    return [200, { projectId: project, userId: c.actor.id, role: role === null ? null : c.db.prepare('SELECT * FROM roles WHERE id=?').get(role) }];
+    const role = await projectAccess(c.db, c.actor, project);
+    return [200, { projectId: project, userId: c.actor.id, role: role === null ? null : await c.db.get('SELECT * FROM roles WHERE id=?', role) }];
   }],
   ['POST', /^\/projects\/([\w-]+)\/messages$/, async (c, project) => {
     const body = await c.body();
-    c.actor = c.authenticate();
-    const role = projectAccess(c.db, c.actor, project);
-    const result = send(c.db, c.actor, project, role, c.request.headers['idempotency-key'], body);
+    c.actor = await c.authenticate();
+    const role = await projectAccess(c.db, c.actor, project);
+    const result = await send(c.db, c.actor, project, role, c.request.headers['idempotency-key'], body);
     return [result.created ? 201 : 200, result.message];
   }],
-  ['GET', /^\/projects\/([\w-]+)\/messages$/, (c, project) => [200, list(c.db, c.actor, project, projectAccess(c.db, c.actor, project), c.query)]],
-  ['PUT', /^\/projects\/([\w-]+)\/messages\/([0-9]+)\/read$/, (c, project, id) => [200, markRead(c.db, c.actor, project, projectAccess(c.db, c.actor, project), Number(id))]]
+  ['GET', /^\/projects\/([\w-]+)\/messages$/, async (c, project) => [200, await list(c.db, c.actor, project, await projectAccess(c.db, c.actor, project), c.query)]],
+  ['PUT', /^\/projects\/([\w-]+)\/messages\/([0-9]+)\/read$/, async (c, project, id) => [200, await markRead(c.db, c.actor, project, await projectAccess(c.db, c.actor, project), Number(id))]]
 ];
 
 function respond(response, status, data) {
@@ -233,6 +237,7 @@ const env = process.env;
 const ownerToken = env.PROJECT_COORDINATOR_OWNER_TOKEN || env.AI_COORDINATOR_OWNER_TOKEN;
 const port = Number(env.PORT ?? env.PROJECT_COORDINATOR_PORT ?? env.AI_COORDINATOR_PORT ?? 43127);
 const host = env.HOST ?? env.PROJECT_COORDINATOR_HOST ?? '127.0.0.1';
+
 function resolvePublicOrigin(boundPort) {
   const configured = env.PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL;
   if (!configured) {
@@ -245,18 +250,6 @@ function resolvePublicOrigin(boundPort) {
     throw new Error('Invalid public origin');
   }
   return { host: parsed.host, origin: parsed.origin };
-}
-function dataDirectory() {
-  const explicit = env.PROJECT_COORDINATOR_DATA_DIR || env.AI_COORDINATOR_DATA_DIR;
-  if (explicit || !env.LOCALAPPDATA) return explicit;
-  const current = join(env.LOCALAPPDATA,'Project_Coordinator');
-  const previous = join(env.LOCALAPPDATA,'AI_Coordinator');
-  if (!existsSync(join(previous,'coordinator.sqlite'))) return current;
-  if (existsSync(join(current,'coordinator.sqlite'))) {
-    console.error('Two coordinator databases found. Set PROJECT_COORDINATOR_DATA_DIR explicitly.');
-    return null;
-  }
-  return previous;
 }
 
 function loadAssets() {
@@ -284,26 +277,26 @@ function loadUserHelp() {
   return guide.slice(start, end).trimEnd() + '\n';
 }
 
-function start() {
-  const directory = dataDirectory();
-  if (!ownerToken || !/^[A-Za-z0-9_-]{43,128}$/.test(ownerToken) || !directory ||
+async function start() {
+  if (!ownerToken || !/^[A-Za-z0-9_-]{43,128}$/.test(ownerToken) ||
     !host || !Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('Configuration invalid');
   }
   resolvePublicOrigin(port);
+  const dbConfig = resolveDatabaseConfig(env);
   const assets = loadAssets();
-  const registrationPage = readFileSync(new URL('../public/registration.html',import.meta.url),'utf8');
+  const registrationPage = readFileSync(new URL('../public/registration.html', import.meta.url), 'utf8');
   const userHelp = loadUserHelp();
-  const db = openStore(directory);
-  cleanupInvitations(db);
+  const db = await openStore(dbConfig);
+  await cleanupInvitations(db);
   const cleanupTimer = setInterval(() => {
-    try { cleanupInvitations(db); } catch { console.error('Invitation cleanup failed'); }
-  },60000).unref();
+    cleanupInvitations(db).catch(() => console.error('Invitation cleanup failed'));
+  }, 60000).unref();
   const server = createServer({ requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 2000 }, async (request, response) => {
     const requestId = randomUUID();
     try {
       if (request.method === 'GET' && request.url === '/healthz') {
-        respond(response, 200, { status: 'ok' });
+        respond(response, 200, { status: 'ok', mode: db.mode });
         return;
       }
       const { host: expected, origin: sameOrigin } = resolvePublicOrigin(server.address().port);
@@ -312,8 +305,8 @@ function start() {
       let asset = request.method === 'GET' && assets.get(request.url);
       const human = request.method === 'GET' && /^\/api\/v1\/registrations\/([\w-]{43})$/.exec(request.url);
       if (human) {
-        const state = humanStatus(db,human[1]);
-        asset = {type:'text/html',content:registrationPage.replace('INVITATION_STATE',state)};
+        const state = await humanStatus(db, human[1]);
+        asset = { type: 'text/html', content: registrationPage.replace('INVITATION_STATE', state) };
       }
       if (asset) {
         response.writeHead(200, {
@@ -342,30 +335,34 @@ function start() {
       const claim = /^\/credential-claims\/([\w-]{43})$/.exec(path);
       if (claim) {
         requireThat(request.method === 'POST', 405, 'Use POST to claim a credential');
-        respond(response, 201, { data: claimCredential(db, claim[1], await json(request)), requestId });
+        respond(response, 201, { data: await claimCredential(db, claim[1], await json(request)), requestId });
         return;
       }
       if (registration) {
         requireThat(request.method === 'POST', 405, 'Use POST to submit or check registration');
-        const [status, data] = redeem(db, registration[1], await json(request));
+        const [status, data] = await redeem(db, registration[1], await json(request));
         respond(response, status, { data, requestId });
         return;
       }
       const getActor = () => authenticate(db, request.headers.authorization, ownerToken);
-      const actor = getActor();
+      const actor = await getActor();
       for (const [method, pattern, handler, restricted] of routes) {
         const match = pattern.exec(path);
         if (method !== request.method || !match) continue;
         if (restricted) ownerOnly(actor);
         const [status, data] = await handler({ db, actor, request, origin: sameOrigin, authenticate: getActor, query: url.searchParams, body: limit => json(request, limit) }, ...match.slice(1));
         if (status === 409 && data?.blocked) {
-          respond(response,status,{error:{code:409,message:data.blockers[0].message,blockers:data.blockers},data,requestId});
+          respond(response, status, { error: { code: 409, message: data.blockers[0].message, blockers: data.blockers }, data, requestId });
         } else respond(response, status, { data, requestId });
         return;
       }
       throw new HttpError(404, 'Route unavailable');
     } catch (error) {
-      const sqlStatus = error.errcode === 2067 ? 409 : [5, 6].includes(error.errcode) ? 503 : 500;
+      const sqlStatus = error.code === '23505'
+        ? 409
+        : ['40001', '55P03', '57P03', '53300', '08001', '08006'].includes(error.code)
+          ? 503
+          : 500;
       const status = error instanceof HttpError ? error.status : sqlStatus;
       const message = error instanceof HttpError ? error.message : ({ 409: 'Resource already exists', 503: 'Storage temporarily unavailable' }[status] ?? 'Internal error');
       if (!request.complete) response.setHeader('Connection', 'close');
@@ -373,24 +370,23 @@ function start() {
       respond(response, status, { error: { code: status, message }, requestId });
     }
   });
-  server.once('close',()=>clearInterval(cleanupTimer));
+  server.once('close', () => clearInterval(cleanupTimer));
   server.once('error', error => {
     clearInterval(cleanupTimer);
-    db.close();
+    db.close().catch(() => {});
     console.error('Service failed to listen:', error.code ?? 'unknown');
     process.exitCode = 1;
   });
   const stop = () => {
-    server.close(() => db.close());
+    server.close(() => { db.close().catch(() => {}); });
     setTimeout(() => server.closeAllConnections(), 16000).unref();
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  server.listen(port, host, () => console.log(`Listening on http://${host}:${server.address().port}`));
+  server.listen(port, host, () => console.log(`Listening on http://${host}:${server.address().port} (${db.mode} mode)`));
 }
 
-try { start(); }
-catch {
+start().catch(() => {
   console.error('Service startup failed. Check configuration and database availability.');
   process.exitCode = 1;
-}
+});
