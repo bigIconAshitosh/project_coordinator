@@ -1,13 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { win32 } from 'node:path';
+import { posix, win32 } from 'node:path';
 import { fields, requireThat, string } from './http.js';
+
+function normalizeLocation(input) {
+  if (/^[A-Za-z]:[\\/]/.test(input)) return win32.normalize(input);
+  if (input.startsWith('/')) return posix.normalize(input);
+  try {
+    const parsed = new URL(input);
+    if (['http:', 'https:'].includes(parsed.protocol) && !parsed.username && !parsed.password) {
+      return parsed.href;
+    }
+  } catch { /* fall through to validation error */ }
+  return null;
+}
 
 export function createProject(db, body) {
   fields(body, ['name', 'location']);
   const name = string(body.name, 128, 'name').trim();
   const input = string(body.location, 2048, 'location').trim();
-  requireThat(/^[A-Za-z]:[\\/]/.test(input), 400, 'Expected an absolute local Windows path');
-  const location = win32.normalize(input);
+  const location = normalizeLocation(input);
+  requireThat(location !== null, 400, 'Expected an absolute path or HTTP(S) URL');
   const id = randomUUID();
   db.prepare('INSERT INTO projects VALUES(?,?,?)').run(id, name, location);
   return { id, name, location };
