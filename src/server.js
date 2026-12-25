@@ -231,7 +231,8 @@ function respond(response, status, data) {
 
 const env = process.env;
 const ownerToken = env.PROJECT_COORDINATOR_OWNER_TOKEN || env.AI_COORDINATOR_OWNER_TOKEN;
-const port = Number(env.PROJECT_COORDINATOR_PORT ?? env.AI_COORDINATOR_PORT ?? 43127);
+const port = Number(env.PORT ?? env.PROJECT_COORDINATOR_PORT ?? env.AI_COORDINATOR_PORT ?? 43127);
+const host = env.HOST ?? env.PROJECT_COORDINATOR_HOST ?? '127.0.0.1';
 function dataDirectory() {
   const explicit = env.PROJECT_COORDINATOR_DATA_DIR || env.AI_COORDINATOR_DATA_DIR;
   if (explicit || !env.LOCALAPPDATA) return explicit;
@@ -273,7 +274,7 @@ function loadUserHelp() {
 function start() {
   const directory = dataDirectory();
   if (!ownerToken || !/^[A-Za-z0-9_-]{43,128}$/.test(ownerToken) || !directory ||
-    !Number.isInteger(port) || port < 0 || port > 65535) {
+    !host || !Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('Configuration invalid');
   }
   const assets = loadAssets();
@@ -287,6 +288,10 @@ function start() {
   const server = createServer({ requestTimeout: 15000, headersTimeout: 10000, keepAliveTimeout: 2000 }, async (request, response) => {
     const requestId = randomUUID();
     try {
+      if (request.method === 'GET' && request.url === '/healthz') {
+        respond(response, 200, { status: 'ok' });
+        return;
+      }
       const expected = '127.0.0.1:' + server.address().port;
       const sameOrigin = 'http://' + expected;
       requireThat(request.headers.host === expected &&
@@ -368,7 +373,7 @@ function start() {
   };
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
-  server.listen(port, '127.0.0.1', () => console.log('Listening on http://127.0.0.1:' + server.address().port));
+  server.listen(port, host, () => console.log(`Listening on http://${host}:${server.address().port}`));
 }
 
 try { start(); }
