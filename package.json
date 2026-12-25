@@ -1,2 +1,1 @@
-{"name":"project-coordinator","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node src/server.js","test":"node --test test/api.test.js test/migration.test.js","demo":"node test/live-demo.mjs"}}
-
+{"name":"project-coordinator","private":true,"type":"module","engines":{"node":">=24"},"scripts":{"start":"node src/server.js","test":"node --test test/api.test.js test/migration.test.js","demo":"node test/live-demo.mjs"},"dependencies":{"pg":"^8.23.1"}}

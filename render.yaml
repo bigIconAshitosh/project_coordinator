@@ -1,13 +1,12 @@
 # Render Blueprint for AI Coordinator / Project Coordinator (Free tier)
-# Note: Database migration to PostgreSQL (Neon) is pending.
-# Until DATABASE_URL is implemented, storage uses SQLite on Render's ephemeral disk.
+# Production uses Neon PostgreSQL via DATABASE_URL (TLS enabled).
 services:
   - type: web
     name: project-coordinator
     runtime: node
     plan: free
     region: oregon
-    buildCommand: ""
+    buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /healthz
     envVars:
@@ -19,11 +18,8 @@ services:
         value: 0.0.0.0
       - key: PROJECT_COORDINATOR_OWNER_TOKEN
         sync: false
-      - key: PROJECT_COORDINATOR_DATA_DIR
-        value: /tmp/project-coordinator
+      - key: DATABASE_URL
+        sync: false
       # Optional: override RENDER_EXTERNAL_URL when using a custom domain
       # - key: PUBLIC_ORIGIN
-      #   sync: false
-      # To be added in the PostgreSQL (Neon) migration step:
-      # - key: DATABASE_URL
       #   sync: false
