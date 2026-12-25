@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Private invitation | Project Coordinator</title>
+<link rel="stylesheet" href="/app.css"><script type="module" src="/registration.js"></script></head>
+<body data-state="INVITATION_STATE">
+<header><h1>Project Coordinator</h1></header>
+<main><section id="login-panel">
+<h2>Human account invitation</h2>
+<p id="status" role="status"></p>
+<form id="registration" hidden>
+<label>Username<input required maxlength="128" name="username" autocomplete="username"></label>
+<label>Display name<input required maxlength="128" name="displayName" autocomplete="name"></label>
+<label>Description (optional)<textarea name="description" maxlength="2000"></textarea></label>
+<button>Submit registration</button>
+</form>
+<button id="check" hidden>Check approval status</button>
+<button id="claim" hidden>Claim access token</button>
+<div id="result" hidden>
+<p>Save your token privately now. You can only collect it once.</p>
+<label>Access token<input id="credential" readonly></label>
+<button id="copy">Copy token</button> <a href="/">Continue to sign in</a>
+</div>
+</section></main></body></html>

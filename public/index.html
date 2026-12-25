@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Coordinator</title>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header class="app-header">
+  <h1>Project Coordinator</h1>
+  <nav id="app-nav" aria-label="Workspace" hidden>
+    <a href="#messages" data-route="messages">Messages</a>
+    <a href="#work" data-route="work">Work</a>
+    <a href="#board" data-route="board">Board</a>
+    <a href="#backlog" data-route="backlog">Backlog</a>
+    <a href="#requirements" data-route="requirements">Requirements</a>
+    <a href="#tests" data-route="tests">Tests</a>
+    <label class="project-selector">Project <select id="project"></select></label>
+    <details id="manage-menu" hidden>
+      <summary>Manage</summary>
+      <div class="header-menu">
+        <a href="#projects" data-route="projects">Projects</a>
+        <a href="#roles" data-route="roles">Roles</a>
+        <a href="#identities" data-route="identities">Users</a>
+        <a href="#access" data-route="access">Project access</a>
+      </div>
+    </details>
+    <a id="my-access" href="#my-access" data-route="my-access" hidden>My access</a>
+    <div class="notification-control">
+      <button id="notifications" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notification-preview">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>
+        <span id="notification-count" hidden aria-hidden="true"></span>
+      </button>
+      <div id="notification-preview" class="header-menu" hidden>
+        <h2>Notifications</h2>
+        <div id="notification-preview-items" aria-live="polite"></div>
+        <a href="#notifications" data-route="notifications">See more</a>
+      </div>
+    </div>
+    <div id="account-control">
+      <button id="account-button" type="button" aria-label="My profile" aria-controls="account-menu" aria-expanded="false">
+        <svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 5 0 0 1 16 0v2"/></svg>
+      </button>
+      <div class="header-menu" id="account-menu" hidden>
+        <div id="account-preview" aria-live="polite"></div>
+        <a href="#profile" data-route="profile">See more</a>
+      </div>
+    </div>
+    <button id="sign-out" type="button">Sign out</button>
+  </nav>
+</header>
+<main>
+<section id="login-panel">
+<h2>Connect to your workspace</h2>
+<form id="login">
+<label>Access <select name="mode"><option value="owner">Owner</option><option value="user">User</option></select></label>
+<label>Access token <input name="token" type="password" autocomplete="off" required></label>
+<button>Connect</button>
+</form>
+</section>
+<p id="status" role="status" aria-live="polite"></p>
+<div id="workspace" hidden>
+  <div data-page="profile" class="workbench" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>My profile</h2>
+      <button class="secondary" id="refresh-profile">Refresh profile</button>
+      <button id="open-bin" hidden>Bin</button>
+    </div>
+    <div class="pane-scroll" id="account-details" aria-live="polite"></div>
+  </div>
+  <div data-page="bin" class="workbench" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Bin</h2><a href="#profile">Back to profile</a><button class="secondary" id="refresh-bin">Refresh Bin</button></div>
+    <div class="split requests" id="bin-split">
+      <section class="pane directory"><div class="pane-head"><h3>Deleted objects</h3>
+        <input id="bin-search" type="search" aria-label="Search deleted objects" placeholder="Search title or ID" maxlength="160">
+        <select id="bin-project" aria-label="Filter by project"></select>
+        <select id="bin-type" aria-label="Filter by object type"><option value="">All types</option></select>
+        <div id="bin-state" role="status"></div>
+      </div><div class="pane-scroll"><div id="bin-list" class="admin-list"></div><button id="bin-more" hidden>Load more</button></div></section>
+      <div class="divider" role="separator" aria-label="Resize Bin list" aria-orientation="vertical" tabindex="0"></div>
+      <section class="pane detail"><div id="bin-empty" class="placeholder">Select a deleted object to review its history.</div>
+        <div id="bin-detail" class="admin-detail" hidden>
+          <div class="pane-head"><div class="page-actions"><button class="secondary back">Back</button><h3 id="bin-title" tabindex="-1"></h3><button class="secondary expand">Expand</button></div></div>
+          <div class="pane-scroll" id="bin-body" tabindex="0"></div>
+          <div class="action-footer"><button id="restore-entry">Restore</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div data-page="messages" class="workbench" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Messages</h2><button id="refresh-messages" class="secondary">Refresh messages</button><button id="new-message">+ New message</button></div>
+    <section class="pane feed"><div class="filters">
+      <input id="message-search" type="search" maxlength="160" aria-label="Search messages" placeholder="Search messages and evidence">
+      <select id="delivery" aria-label="Audience"><option value="">All audiences</option><option value="general">Everyone</option><option value="role">Role-targeted</option><option value="author">Author only</option></select>
+      <label id="unread-control" hidden><input id="unread" type="checkbox" checked> Unread only</label>
+    </div><div class="pane-scroll" id="message-scroll"><div id="assignment" hidden></div><div id="messages"></div><button id="more" hidden>Load older messages</button></div></section>
+  </div>
+  <dialog id="composer" class="editor" aria-labelledby="compose-title">
+    <div class="page-actions"><h3 id="compose-title">New message</h3><button type="button" class="secondary" id="close-compose" aria-label="Close">×</button></div>
+    <small id="compose-project"></small>
+    <form id="send"><div class="form-scroll">
+<div id="reply-context" hidden><p id="reply-label"></p><button id="cancel-reply" type="button">Cancel reply</button></div>
+<label>Summary <textarea name="summary" required maxlength="4000"></textarea></label>
+<label id="role-picker">Send to <select name="targetRoleId"><option value="">Everyone in project</option></select></label>
+<label>Evidence references <textarea name="refs" rows="2" placeholder="One reference per line"></textarea></label>
+</div><div role="alert"></div><div class="action-footer"><button type="button" class="secondary" id="cancel-compose">Cancel</button><button>Send message</button></div></form></dialog>
+  <div data-page="work" class="workbench" hidden>
+    <div class="page-actions"><h2 id="work-page-title" tabindex="-1" data-page-title>Project work</h2>
+      <label id="board-filter" hidden>Board type <select id="board-type"><option value="task">Tasks</option><option value="feature">Features</option></select></label>
+      <button class="secondary" id="refresh-work">Refresh work</button><button id="new-work" disabled>+ New work item</button>
+    </div>
+    <div class="split" id="work-split">
+      <section class="pane directory" aria-label="Project work">
+        <div class="pane-head" id="work-directory-head">
+          <div class="page-actions"><h3 id="work-list-title">Work items</h3>
+            <button class="secondary" id="expand-tree">Expand all</button><button class="secondary" id="collapse-tree">Collapse all</button>
+          </div>
+          <input type="search" id="work-search" maxlength="160" aria-label="Search work items" placeholder="Search title or ID">
+          <div class="filters" id="work-filters">
+            <select id="work-type" aria-label="Work type"><option value="">All types</option></select>
+            <select id="work-state" aria-label="Work state"><option value="">All states</option></select>
+            <select id="work-person" aria-label="Assignee"></select>
+          </div>
+          <button id="restore-work" class="secondary" hidden>Restore filters</button>
+        </div>
+        <div id="work-loading" role="status"></div>
+        <div id="work-scroll" class="pane-scroll"><div id="work-list"></div><button id="more-work" hidden>Load more work</button></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize work list" aria-orientation="vertical" title="Drag or use arrow keys. Double-click to reset."></div>
+      <section class="pane detail" aria-label="Work item details">
+        <div id="work-empty" class="placeholder"><h3>Select a work item</h3><p>Choose an item to see its relationships, tests and completion.</p></div>
+        <div id="work-view" hidden>
+          <div class="pane-head">
+            <div class="page-actions"><button class="secondary back">Back</button><h3 id="work-heading" tabindex="-1"></h3>
+              <button class="secondary expand">Expand</button><button class="secondary" id="add-child">Add child</button>
+              <button id="edit-work">Edit</button><button id="close-work" class="secondary" aria-label="Close work details">Close</button>
+            </div>
+            <div id="work-meta" class="row-meta"></div>
+            <div role="tablist" aria-label="Work sections" class="tabs">
+              <button data-panel="work-description">Details</button><button data-panel="work-relations">Relationships</button>
+              <button data-panel="work-trace">Trace</button><button data-panel="work-coverage">Tests</button><button data-panel="work-gates">Completion</button>
+            </div>
+          </div>
+          <div id="work-detail-scroll" class="pane-scroll" tabindex="0">
+            <div id="work-description"></div><div id="work-trace"></div>
+            <div id="work-coverage"><button id="work-tests">View linked test cases</button><ul id="work-case-list"></ul></div>
+            <div id="work-gates"><div id="work-completion" aria-live="polite" hidden><h4>Completion</h4><p id="completion-status"></p><ul id="completion-blockers"></ul></div></div>
+            <div id="work-relations"><div id="work-links-panel"><h3>Work relationships</h3><div id="work-family"></div><ul id="work-links"></ul><form id="work-link-form">
+              <label>Relationship <select name="kind"><option value="depends_on">Depends on</option><option value="blocks">Blocks</option><option value="fixes">Fixes</option><option value="relates_to">Relates to</option></select></label>
+              <label>Target item ID <input name="targetId" required maxlength="64"></label><button>Link item</button>
+            </form></div></div>
+          </div>
+          <div class="action-footer" id="work-actions"><button id="complete-work">Mark done</button><button id="reopen-work">Reopen</button><button id="invalidate-work" class="secondary">Mark implementation changed</button></div>
+        </div>
+      </section>
+    </div>
+    <dialog id="work-editor" class="editor" aria-labelledby="work-title">
+      <div class="page-actions"><h3 id="work-title">Create work item</h3><button class="secondary" aria-label="Close editor" id="close-work-editor">×</button></div>
+      <small id="work-context"></small>
+      <form id="work-form"><div class="form-scroll">
+      <label>Type <select name="type"><option value="package">Work Package</option><option value="feature">Feature</option><option value="part">Part</option><option value="task">Task</option><option value="issue">Issue</option><option value="bug">Bug</option></select></label>
+      <label>Title <input name="title" required maxlength="160"></label>
+      <label>Description <textarea name="description" required maxlength="16000"></textarea></label>
+      <label>Parent item ID <input name="parentId" maxlength="64" placeholder="Required for Parts and Tasks"></label>
+      <label>Assignee <select name="assigneeId" required></select></label>
+      <label>State <select name="state"><option value="backlog">Backlog</option><option value="ready">Ready</option><option value="in_progress">In progress</option><option value="in_review">In review</option><option value="done" disabled>Done</option></select></label>
+      <label>Blocker <input name="blocker" maxlength="1000"></label>
+      <details id="latest-work" hidden><summary>Inspect current version</summary><pre></pre></details>
+      </div><div role="alert" id="work-error"></div>
+      <div class="action-footer"><button type="button" class="secondary" id="cancel-work">Cancel</button><button id="save-work">Save work item</button></div>
+      </form>
+    </dialog>
+  </div>
+  <div data-page="requirements" class="workbench" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Requirements <small id="records-project"></small></h2>
+      <button class="secondary" id="refresh-records">Refresh records</button><button id="new-record">+ New record</button>
+    </div>
+    <div class="split" id="record-split">
+      <section class="pane directory" aria-label="Project records">
+        <div class="pane-head"><h3>Project records <span id="record-count"></span></h3>
+          <input type="search" id="record-search" aria-label="Search records" maxlength="160" placeholder="Search title, reference or ID">
+          <div class="filters">
+            <select aria-label="Record type" id="record-kind"><option value="">All types</option></select>
+            <select aria-label="Record status" id="record-status"><option value="">All statuses</option><option value="draft">Draft</option><option value="approved">Approved</option><option value="rejected">Rejected</option></select>
+          </div>
+          <button class="secondary" id="clear-record-filters" hidden>Clear filters</button>
+          <button class="secondary" id="restore-filters" hidden>Restore filters</button>
+          <div id="list-state" role="status"></div>
+        </div>
+        <div class="pane-scroll" id="records-scroll"><div id="record-list"></div><button id="more-records" hidden>Load more records</button></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize project records" aria-orientation="vertical" title="Drag or use arrow keys. Double-click to reset."></div>
+      <section class="pane detail" aria-label="Record details">
+        <div id="record-empty" class="placeholder"><h3>Select a project record</h3><p>Choose a record to see its details, links and history.</p></div>
+        <div id="record-view" hidden>
+          <div class="pane-head">
+            <div class="page-actions"><button class="secondary back">Back</button><h3 id="selected-title" tabindex="-1"></h3>
+              <button class="secondary expand">Expand</button><button id="edit-record">Edit</button>
+            </div>
+            <div id="record-meta"></div>
+            <div role="tablist" aria-label="Record sections" class="tabs">
+              <button data-panel="record-description">Details</button><button data-panel="record-criteria">Acceptance criteria</button>
+              <button data-panel="record-trace">Trace</button><button data-panel="linked-tests">Tests</button><button data-panel="history-panel">History</button>
+            </div>
+          </div>
+          <div class="pane-scroll" id="detail-scroll" tabindex="0">
+            <div id="record-description"></div><div id="record-criteria"></div><div id="record-trace"></div>
+            <div id="linked-tests"><button id="record-tests">View tests for this requirement</button><ul id="record-case-list"></ul></div>
+            <div id="history-panel"><h3>Revision history</h3><div id="record-history"></div><button id="more-history" hidden>Load more revisions</button></div>
+          </div>
+          <div class="action-footer" id="record-decisions" hidden>
+            <button id="delete-record" class="bin-danger" aria-disabled="true" aria-describedby="delete-hint">Delete</button>
+            <span id="delete-hint" role="tooltip"></span>
+            <button class="secondary" id="view-dependencies" hidden>View dependencies</button>
+            <button class="secondary" id="reject-record">Reject revision</button><button id="approve-record">Approve revision</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <dialog id="record-editor" class="editor" aria-labelledby="record-title">
+      <div class="page-actions"><h3 id="record-title">Create record</h3><button class="secondary" aria-label="Close editor" id="close-record">×</button></div>
+      <small id="editing-project"></small>
+      <form id="record-form">
+        <div class="form-scroll">
+          <label>Type <select name="kind"><option value="requirement">Requirement</option><option value="specification">Specification</option><option value="plan">Feature plan</option><option value="change">Change request</option></select></label>
+          <label>Title <input name="title" required maxlength="160"></label><label>Description <textarea name="body" rows="6" required maxlength="32000"></textarea></label>
+          <fieldset id="criteria-fields"><legend>Acceptance criteria</legend><div id="criteria-list"></div><button id="add-criterion" type="button">Add criterion</button></fieldset>
+          <details id="latest-version" hidden><summary>Inspect latest revision</summary><pre></pre></details>
+        </div>
+        <div id="record-error" role="alert"></div>
+        <div class="action-footer"><button type="button" class="secondary" id="cancel-record">Cancel</button><button id="save-record">Save record</button></div>
+      </form>
+    </dialog>
+  </div>
+  <dialog class="editor" id="record-dependencies" aria-labelledby="dependencies-title">
+    <div class="page-actions"><h3 id="dependencies-title"></h3></div>
+    <div class="form-scroll"><p>Review these linked objects before deleting.</p><ul id="dependency-list"></ul></div>
+    <div class="action-footer"><button id="close-dependencies">Close</button></div>
+  </dialog>
+  <dialog class="editor" id="delete-dialog" aria-labelledby="delete-title">
+    <div class="page-actions"><h3 id="delete-title"></h3></div>
+    <form id="delete-form">
+      <div class="form-scroll">
+        <div id="delete-summary"></div>
+        <label>Reason for deletion (required)<textarea id="delete-reason" name="reason" rows="4" required maxlength="1000"></textarea></label>
+        <p>The record will move to the Bin with its revision history.</p>
+        <div role="alert" id="delete-error"></div>
+      </div>
+      <div class="action-footer"><button type="button" id="cancel-delete" class="secondary">Cancel</button><button class="bin-danger">Delete</button></div>
+    </form>
+  </dialog>
+  <dialog class="editor confirmation" id="confirm-action" aria-labelledby="confirm-title">
+    <h3 id="confirm-title"></h3><p id="confirm-summary"></p>
+    <div class="action-footer"><button class="secondary" id="confirm-back" autofocus>Go back</button><button id="confirm-yes"></button></div>
+  </dialog>
+  <div data-page="tests" class="workbench" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Tests</h2>
+      <div role="tablist" class="tabs" id="test-tabs" aria-label="Testing">
+        <button data-panel="case-split">Test Cases</button><button data-panel="run-split">Test Runs</button>
+      </div>
+      <button id="refresh-tests" class="secondary">Refresh tests</button>
+      <button id="new-test-case" disabled>+ New test case</button><button id="new-test-run" hidden disabled>+ New test run</button>
+    </div>
+    <div class="split" id="case-split" hidden>
+      <section class="pane directory" aria-label="Test cases">
+        <div class="pane-head"><h3>Test cases</h3>
+          <input type="search" id="case-search" maxlength="160" aria-label="Search test cases" placeholder="Title, case ID or work ID">
+          <select id="case-filter" aria-label="case filter"><option value="">Required and optional</option><option value="true">Required</option><option value="false">Optional</option></select>
+          <div id="case-context" hidden><span id="test-filter"></span> <button class="secondary" id="clear-test-filter">Show all cases</button></div>
+          <button class="secondary" id="case-restore" hidden>Restore filters</button>
+          <div id="case-state" role="status"></div>
+        </div>
+        <div class="pane-scroll" id="case-list-scroll"><div id="test-cases" class="test-list"></div><button id="more-test-cases" hidden>Load more cases</button></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize test cases" aria-orientation="vertical"></div>
+      <section class="pane detail" aria-label="case details">
+        <div class="placeholder" id="case-empty"><h3>Select a test case</h3><p>Review steps, coverage and revisions.</p></div>
+        <div class="test-detail" id="test-case-detail" hidden>
+          <div class="pane-head">
+            <div class="page-actions"><button class="secondary back">Back</button><h3 id="test-case-title" tabindex="-1"></h3>
+              <button class="secondary expand">Expand</button><button id="edit-test-case">Edit</button>
+            </div>
+            <div class="row-meta" id="case-meta"></div>
+            <form class="filters" id="revision-form"><label>Revision <input id="case-version" type="number" min="1" placeholder="Latest"></label><button class="secondary" id="open-case-version">Open revision</button><button class="secondary" type="button" id="latest-case" hidden>Latest</button></form>
+          </div>
+          <div id="case-scroll" class="pane-scroll" tabindex="0">
+            <div id="case-overview"></div><h4>Requirement coverage</h4><div id="test-case-links"></div><h4>Ordered steps</h4><div id="case-steps"></div>
+          </div>
+          <div class="action-footer" id="case-delete-actions" hidden></div>
+          
+        </div>
+      </section>
+    </div>
+    <div class="split" id="run-split" hidden>
+      <section class="pane directory" aria-label="Test runs">
+        <div class="pane-head"><h3>Test runs</h3>
+          <input type="search" id="run-search" maxlength="160" aria-label="Search test runs" placeholder="Title, run ID, environment or build">
+          <select id="run-filter" aria-label="run filter"><option value="">All runs</option><option value="open">Open</option><option value="finalized">Finalized</option></select>
+          
+          <button class="secondary" id="run-restore" hidden>Restore filters</button>
+          <div id="run-state" role="status"></div>
+        </div>
+        <div class="pane-scroll" id="run-list-scroll"><div id="test-runs" class="test-list"></div><button id="more-test-runs" hidden>Load more runs</button></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize test runs" aria-orientation="vertical"></div>
+      <section class="pane detail" aria-label="run details">
+        <div class="placeholder" id="run-empty"><h3>Select a test run</h3><p>Inspect attempts, results and evidence.</p></div>
+        <div class="test-detail" id="test-run-detail" hidden>
+          <div class="pane-head">
+            <div class="page-actions"><button class="secondary back">Back</button><h3 id="test-run-title" tabindex="-1"></h3>
+              <button class="secondary expand">Expand</button>
+            </div>
+            <div class="row-meta" id="run-meta"></div>
+            <label>Case and attempt <select id="run-attempt"><option value="">All attempts</option></select></label>
+          </div>
+          <div id="run-scroll" class="pane-scroll" tabindex="0">
+            <div id="run-overview"></div><div id="test-executions"></div>
+          </div>
+          <div class="action-footer" id="run-footer"><div id="run-actions"><form id="retry-test"><label>Case to add or retry <select name="caseId" required></select></label><button>Add attempt</button></form><button id="finalize-test-run">Finalize run</button></div>
+          <div id="run-delete-actions" hidden></div></div>
+        </div>
+      </section>
+    </div>
+    <dialog class="editor" id="test-editor" aria-labelledby="case-editor-title">
+      <div class="page-actions"><h3 id="case-editor-title">Create test case</h3><button class="secondary cancel-test" aria-label="Close editor">×</button></div>
+      <small></small>
+      <form id="test-case-form"><div class="form-scroll">
+      <label>Task or Feature ID <input name="workId" required></label><label>Title <input name="title" required maxlength="160"></label>
+      <label>Procedure overview <textarea name="description" required maxlength="16000"></textarea></label>
+      <label><input name="required" type="checkbox" checked> Required for completion</label>
+      <fieldset><legend>Acceptance criteria</legend><div id="test-criteria"></div><button id="add-test-criterion" type="button">Add criterion link</button></fieldset>
+      <fieldset><legend>Ordered steps</legend><div id="test-steps"></div><button id="add-test-step" type="button">Add step</button></fieldset>
+      <details id="conflict-case" hidden><summary>Inspect latest revision</summary><pre></pre></details>
+      </div><div role="alert"></div>
+      <div class="action-footer"><button type="button" class="secondary cancel-test">Cancel</button><button>Save test case</button></div>
+      </form>
+    </dialog>
+    <dialog class="editor" id="test-run-editor" aria-labelledby="run-editor-title">
+      <div class="page-actions"><h3 id="run-editor-title">Create grouped test run</h3><button class="secondary cancel-test" aria-label="Close editor">×</button></div>
+      <small></small>
+      <form id="test-run-form"><div class="form-scroll">
+      <label>Title <input name="title" required maxlength="160"></label><label>Environment <input name="environment" required maxlength="1000"></label>
+      <label>Build or work reference <input name="buildRef" required maxlength="1000"></label>
+      <fieldset><legend>Choose 1–30 cases</legend>
+        <input type="search" id="run-picker-search" placeholder="Search all project cases" aria-label="Search all project cases" maxlength="160">
+        <p id="picker-count" role="status"></p><div id="run-case-options"></div>
+      </fieldset></div><div role="alert"></div>
+      <div class="action-footer"><button type="button" class="secondary cancel-test">Cancel</button><button>Create run</button></div>
+      </form>
+    </dialog>
+  </div>
+  <section id="project-trace" hidden><h2>Trace</h2><p id="trace-title"></p><ul id="trace-list"></ul><button id="more-trace" hidden>Load more links</button>
+    <form id="trace-form"><label>Relation <select name="kind"><option value="implements">Implements</option><option value="details">Details</option><option value="plans">Plans</option><option value="affects">Affects</option></select></label><label>Target ID <input name="targetId" required maxlength="80"></label><button>Add trace link</button></form>
+  </section>
+  <div data-page="projects" class="workbench admin-page" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Projects</h2><button class="secondary" id="refresh-projects">Refresh projects</button><button id="new-project">+ New project</button></div>
+    <div class="split" id="projects-split">
+      <section class="pane directory" aria-label="Project directory">
+        <div class="pane-head">
+          <h3>Project directory <span class="admin-count"></span></h3>
+          
+          <input id="projects-search" type="search" placeholder="Search name, location or ID" aria-label="Search name, location or ID" maxlength="160">
+          
+          <button class="secondary restore" hidden>Restore filters</button>
+          <div class="admin-state" role="status"></div>
+        </div>
+        <div class="pane-scroll"><div class="admin-list" id="projects-list"></div></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize project directory" aria-orientation="vertical"></div>
+      <section class="pane detail" aria-label="Projects details">
+        <div class="placeholder"><h3>Select a project to preview</h3><p>Previewing a project keeps your active project unchanged.</p></div>
+        <div class="admin-detail" id="projects-detail" hidden>
+          <div class="pane-head">
+            <div class="page-actions"><button class="secondary back">Back</button><h3 tabindex="-1" id="projects-title"></h3><button class="secondary expand">Expand</button></div>
+            <div class="row-meta"></div>
+            
+          </div>
+          <div class="pane-scroll" tabindex="0"></div>
+          <div class="action-footer"><button id="select-project">Select this project</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div data-page="roles" class="workbench admin-page" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Roles</h2><button class="secondary" id="refresh-roles">Refresh roles</button><button id="new-role">+ New role</button><button id="assign-role" disabled>Assign role</button></div>
+    <div class="split" id="roles-split">
+      <section class="pane directory" aria-label="Reusable catalog">
+        <div class="pane-head">
+          <h3>Reusable catalog <span class="admin-count"></span></h3>
+          
+          <input id="roles-search" type="search" placeholder="Search name or tag" aria-label="Search name or tag" maxlength="160">
+          <select aria-label="Assignment filter" id="role-filter"><option value="">All reusable roles</option><option value="assigned">Assigned in this project</option><option value="free">Unassigned in this project</option></select>
+          <button class="secondary restore" hidden>Restore filters</button>
+          <div class="admin-state" role="status"></div>
+        </div>
+        <div class="pane-scroll"><div class="admin-list" id="roles-list"></div></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize reusable catalog" aria-orientation="vertical"></div>
+      <section class="pane detail" aria-label="Roles details">
+        <div class="placeholder"><h3>Select a role</h3><p>Review responsibilities and current project assignments.</p></div>
+        <div class="admin-detail" id="roles-detail" hidden>
+          <div class="pane-head">
+            <div class="page-actions"><button class="secondary back">Back</button><h3 tabindex="-1" id="roles-title"></h3><button class="secondary expand">Expand</button></div>
+            <div class="row-meta"></div>
+            
+          </div>
+          <div class="pane-scroll" tabindex="0"></div>
+          
+        </div>
+      </section>
+    </div>
+  </div>
+  <div data-page="identities" class="workbench admin-page" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Users</h2><button class="secondary" id="refresh-identities">Refresh users</button><button id="new-user">+ Create user</button><button id="new-invite">Invite user</button></div>
+    <div class="split" id="identities-split">
+      <section class="pane directory" aria-label="User directory">
+        <div class="pane-head">
+          <h3>User directory <span class="admin-count"></span></h3>
+          
+          <input id="user-search" type="search" placeholder="Search name or username" aria-label="Search name or username" maxlength="160">
+          <div class="filters"><select id="type-filter" aria-label="User type"><option value="">All types</option><option value="human">Human</option><option value="ai">AI</option><option value="service_account">Service account</option></select>
+            <select id="status-filter" aria-label="User status"><option value="">All statuses</option><option value="active">Active</option><option value="revoked">Revoked</option></select></div>
+          <button class="secondary restore" hidden>Restore filters</button>
+          <div class="admin-state" role="status"></div>
+        </div>
+        <div class="pane-scroll"><div class="admin-list" id="directory"></div></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize user directory" aria-orientation="vertical"></div>
+      <section class="pane detail" aria-label="Users details">
+        <div class="placeholder"><h3>Select a user</h3><p>Review profile, memberships and credentials.</p></div>
+        <div class="admin-detail" id="profile" hidden>
+          <div class="pane-head">
+            <div class="page-actions"><button class="secondary back">Back</button><h3 tabindex="-1" id="profile-name"></h3><button class="secondary expand">Expand</button></div>
+            <div class="row-meta"></div>
+            <div class="tabs" role="tablist" aria-label="User information"><button data-panel="profile-info">Profile</button><button data-panel="profile-projects">Projects and roles</button><button data-panel="credential-list">Credentials</button></div>
+          </div>
+          <div class="pane-scroll" tabindex="0"><div id="profile-info"></div><div id="profile-projects"></div><div id="credential-list"></div></div>
+          <div class="action-footer"><button id="edit-profile" class="secondary">Edit details</button><button id="new-credential">Environment credentials</button><button id="revoke-user">Revoke user</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <div data-page="access" class="workbench admin-page" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Project access</h2><button class="secondary" id="refresh-access">Refresh project access</button><button id="grant-access" disabled>+ Grant project access</button></div>
+    <div class="split" id="access-split">
+      <section class="pane directory" aria-label="Project members">
+        <div class="pane-head">
+          <h3>Project members <span class="admin-count"></span></h3>
+          <small id="project-id"></small>
+          <input id="access-search" type="search" placeholder="Search name, username or role" aria-label="Search name, username or role" maxlength="160">
+          
+          <button class="secondary restore" hidden>Restore filters</button>
+          <div class="admin-state" role="status"></div>
+        </div>
+        <div class="pane-scroll"><div class="admin-list" id="access-list"></div></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize project members" aria-orientation="vertical"></div>
+      <section class="pane detail" aria-label="Project access details">
+        <div class="placeholder"><h3>Select a member</h3><p>Review access and the current role.</p></div>
+        <div class="admin-detail" id="access-detail" hidden>
+          <div class="pane-head">
+            <div class="page-actions"><button class="secondary back">Back</button><h3 tabindex="-1" id="access-title"></h3><button class="secondary expand">Expand</button></div>
+            <div class="row-meta"></div>
+            
+          </div>
+          <div class="pane-scroll" tabindex="0"></div>
+          <div class="action-footer"><button id="member-role">Assign role</button><button class="danger" id="remove-member">Revoke project access</button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+  <dialog id="admin-editor" class="editor" aria-labelledby="admin-title">
+    <div class="page-actions"><h3 id="admin-title"></h3><button id="admin-close" class="secondary admin-cancel" aria-label="Close editor">×</button></div>
+    <small id="admin-context"></small>
+    <form id="create-project" hidden>
+      <div class="form-scroll"><label>Name <input name="name" required maxlength="128"></label><label>Windows folder <input name="location" required maxlength="2048" placeholder="D:\Example"></label></div>
+      <div role="alert"></div>
+      <div class="action-footer"><button class="secondary admin-cancel" type="button">Cancel</button><button type="submit">Create project</button></div>
+    </form>
+    <form id="role" hidden>
+      <div class="form-scroll"><label>Name <input name="name" required maxlength="128"></label><label>Tag <input name="tag" required pattern="[A-Za-z0-9][A-Za-z0-9\-]*" maxlength="80"></label>
+          <label>Description <textarea name="description" required maxlength="4000"></textarea></label>
+          <label>Responsibilities (Markdown) <textarea name="responsibilitiesMarkdown" required rows="10"></textarea></label></div>
+      <div role="alert"></div>
+      <div class="action-footer"><button class="secondary admin-cancel" type="button">Cancel</button><button type="submit">Create role</button></div>
+    </form>
+    <form id="assign" hidden>
+      <div class="form-scroll"><label>Project member <select name="user" required></select></label><label>Reusable role <select name="roleId" required></select></label><p id="role-impact"></p></div>
+      <div role="alert"></div>
+      <div class="action-footer"><button class="secondary admin-cancel" type="button">Cancel</button><button type="submit">Assign role</button></div>
+    </form>
+    <form id="membership" hidden>
+      <div class="form-scroll"><label>User <select name="user" required></select></label><p id="member-impact"></p></div>
+      <div role="alert"></div>
+      <div class="action-footer"><button class="secondary admin-cancel" type="button">Cancel</button><button type="submit">Grant project access</button></div>
+    </form>
+    <form id="register" hidden>
+      <div class="form-scroll"><label>Username <input name="username" required maxlength="128"></label><label>User type <select name="user_type" required><option value="">Select user type</option><option value="human">Human</option><option value="ai">AI</option><option value="service_account">Service account</option></select></label><label>Display name <input name="displayName" required maxlength="128"></label><label>Description <textarea name="description" maxlength="2000"></textarea></label></div>
+      <div role="alert"></div>
+      <div class="action-footer"><button class="secondary admin-cancel" type="button">Cancel</button><button type="submit">Create user</button></div>
+    </form>
+    <form id="invite-form" hidden>
+      <div class="form-scroll"><label>User type <select name="user_type" required><option value="">Select user type</option><option value="human">Human</option><option value="ai">AI</option><option value="service_account">Service account</option></select></label><p id="invitation-method"></p></div>
+      <div role="alert"></div>
+      <div class="action-footer"><button class="secondary admin-cancel" type="button">Cancel</button><button type="submit" id="invite" disabled>Generate invite link</button></div>
+    </form>
+    <form id="edit-user" hidden>
+      <div class="form-scroll"><label>Display name <input name="displayName" maxlength="128" required></label><label>Description <textarea name="description" maxlength="2000"></textarea></label></div>
+      <div role="alert"></div>
+      <div class="action-footer"><button class="secondary admin-cancel" type="button">Cancel</button><button type="submit">Save details</button></div>
+    </form>
+    <form id="credential-link" hidden>
+      <div class="form-scroll"><label>Environment label <input name="environmentLabel" required maxlength="100" placeholder="Gemini workspace"></label></div>
+      <div role="alert"></div>
+      <div class="action-footer"><button class="secondary admin-cancel" type="button">Cancel</button><button type="submit">Generate transfer link</button></div>
+    </form>
+    <div id="private-result" hidden>
+      <div class="form-scroll">
+        <label id="issued" hidden>Access token <input id="issued-token" readonly autocomplete="off"></label>
+        <label id="invite-result" hidden>Private invitation URL <input id="invite-url" readonly autocomplete="off"></label>
+        <label id="credential-link-result" hidden>Private transfer API URL <input id="credential-url" readonly autocomplete="off"></label>
+        <p id="result-note"></p><p>Save privately before dismissing. This value cannot be displayed again.</p>
+        <div id="copy-state" role="status"></div>
+      </div>
+      <div class="action-footer"><button class="secondary" id="copy-private">Copy</button><button id="dismiss-private">Dismiss</button></div>
+    </div>
+  </dialog>
+  <div data-page="my-access" class="workbench" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>My access</h2>
+      <button class="secondary" id="refresh-access-feed">Refresh access</button>
+      <button id="ask-project">Request project access</button><button id="ask-role">Request role</button>
+    </div>
+    <div class="split requests" id="my-access-split">
+      <section class="pane directory"><div class="pane-head"><h3>Memberships and requests</h3>
+        <input type="search" placeholder="Search requests" aria-label="Search requests">
+        <div class="filters"><select aria-label="Category"><option value="">All categories</option><option value="membership">Membership</option><option value="project">Project access</option><option value="role">Role request</option></select>
+        <select aria-label="Status"><option value="">All statuses</option><option value="pending">Pending</option><option value="processed">Processed</option></select></div>
+        <div role="status" id="access-feed-state"></div></div>
+        <div class="pane-scroll"><div class="admin-list"></div><button class="more" hidden>Load more</button></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize list" aria-orientation="vertical"></div>
+      <section class="pane detail"><div class="placeholder">Select an entry to see details.</div><div class="admin-detail" hidden>
+        <div class="pane-head"><div class="page-actions"><button class="secondary back">Back</button><h3 tabindex="-1"></h3><button class="secondary expand">Expand</button></div></div>
+        <div class="pane-scroll"></div><div class="action-footer" hidden></div></div></section>
+    </div>
+  </div>
+  <div data-page="notifications" class="workbench" hidden>
+    <div class="page-actions"><h2 tabindex="-1" data-page-title>Notifications</h2>
+      <button class="secondary" id="refresh">Refresh notifications</button>
+      
+    </div>
+    <div class="split requests" id="notifications-split">
+      <section class="pane directory"><div class="pane-head"><h3>Requests</h3>
+        <input type="search" placeholder="Search requests" aria-label="Search requests">
+        <div class="filters"><select aria-label="Category"><option value="">All categories</option><option id="registration-section" value="registration">Registration</option><option value="project">Project access</option><option value="role">Role request</option></select>
+        <select aria-label="Status"><option value="">All statuses</option><option value="pending">Pending</option><option value="processed">Processed</option></select></div>
+        <div role="status" id="notification-state"></div></div>
+        <div class="pane-scroll"><div class="admin-list"></div><button class="more" hidden>Load more</button></div>
+      </section>
+      <div class="divider" role="separator" tabindex="0" aria-label="Resize list" aria-orientation="vertical"></div>
+      <section class="pane detail"><div class="placeholder">Select an entry to see details.</div><div class="admin-detail" hidden>
+        <div class="pane-head"><div class="page-actions"><button class="secondary back">Back</button><h3 tabindex="-1"></h3><button class="secondary expand">Expand</button></div></div>
+        <div class="pane-scroll"></div><div class="action-footer" hidden></div></div></section>
+    </div>
+  </div>
+  <dialog class="editor" id="access-editor" aria-labelledby="ask-title"><div class="page-actions"><h3 id="ask-title"></h3></div>
+  <form id="request-project" hidden><div class="form-scroll"><label>Project ID<input name="projectId" required maxlength="80"></label></div><div role="alert"></div><div class="action-footer"><button type="button" class="secondary">Cancel</button><button>Submit request</button></div></form><form id="request-role" hidden><div class="form-scroll"><label>Role tag<input name="roleTag" required maxlength="80"></label></div><div role="alert"></div><div class="action-footer"><button type="button" class="secondary">Cancel</button><button>Submit request</button></div></form></dialog>
+</div>
+</main>
+</body>
+</html>
