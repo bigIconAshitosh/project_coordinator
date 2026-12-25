@@ -233,6 +233,19 @@ const env = process.env;
 const ownerToken = env.PROJECT_COORDINATOR_OWNER_TOKEN || env.AI_COORDINATOR_OWNER_TOKEN;
 const port = Number(env.PORT ?? env.PROJECT_COORDINATOR_PORT ?? env.AI_COORDINATOR_PORT ?? 43127);
 const host = env.HOST ?? env.PROJECT_COORDINATOR_HOST ?? '127.0.0.1';
+function resolvePublicOrigin(boundPort) {
+  const configured = env.PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL;
+  if (!configured) {
+    const expected = '127.0.0.1:' + boundPort;
+    return { host: expected, origin: 'http://' + expected };
+  }
+  const parsed = new URL(configured);
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password ||
+    parsed.pathname !== '/' || parsed.search || parsed.hash) {
+    throw new Error('Invalid public origin');
+  }
+  return { host: parsed.host, origin: parsed.origin };
+}
 function dataDirectory() {
   const explicit = env.PROJECT_COORDINATOR_DATA_DIR || env.AI_COORDINATOR_DATA_DIR;
   if (explicit || !env.LOCALAPPDATA) return explicit;
@@ -277,6 +290,7 @@ function start() {
     !host || !Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error('Configuration invalid');
   }
+  resolvePublicOrigin(port);
   const assets = loadAssets();
   const registrationPage = readFileSync(new URL('../public/registration.html',import.meta.url),'utf8');
   const userHelp = loadUserHelp();
@@ -292,8 +306,7 @@ function start() {
         respond(response, 200, { status: 'ok' });
         return;
       }
-      const expected = '127.0.0.1:' + server.address().port;
-      const sameOrigin = 'http://' + expected;
+      const { host: expected, origin: sameOrigin } = resolvePublicOrigin(server.address().port);
       requireThat(request.headers.host === expected &&
         (request.headers.origin === undefined || request.headers.origin === sameOrigin), 403, 'Invalid request origin');
       let asset = request.method === 'GET' && assets.get(request.url);
@@ -314,7 +327,7 @@ function start() {
         return;
       }
       requireThat(request.url.startsWith('/api/v1/'), 404, 'Route unavailable');
-      const url = new URL(request.url, 'http://' + expected);
+      const url = new URL(request.url, sameOrigin);
       const path = url.pathname.slice('/api/v1'.length);
       if (request.method === 'GET' && path === '/help') {
         response.writeHead(200, {
