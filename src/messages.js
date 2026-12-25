@@ -1,26 +1,33 @@
 import { fields, requireThat, string } from './http.js';
-const columns = 'id,projectId,author,targetRoleId,recipientId,parentId,summary,evidenceRefs,createdAt';
-const output = row => ({ ...row, delivery: row.recipientId !== null ? 'author' : row.targetRoleId !== null ? 'role' : 'general', evidenceRefs: JSON.parse(row.evidenceRefs) });
 
-function withDisplayLabels(db, projectId, rows) {
+const columns = 'id,"projectId",author,"targetRoleId","recipientId","parentId",summary,"evidenceRefs","createdAt"';
+const output = row => ({
+  ...row,
+  delivery: row.recipientId !== null ? 'author' : row.targetRoleId !== null ? 'role' : 'general',
+  evidenceRefs: JSON.parse(row.evidenceRefs)
+});
+
+async function withDisplayLabels(db, projectId, rows) {
   const people = [...new Set(rows.flatMap(row => [row.author, row.recipientId]).filter(id => id && id !== 'owner'))];
   const roleIds = [...new Set(rows.map(row => row.targetRoleId).filter(Boolean))];
   const placeholders = ids => ids.map(() => '?').join(',');
-  const personRows = people.length ? db.prepare(`
-    SELECT user.id,user.displayName,r.tag FROM users user
-    LEFT JOIN memberships m ON m.userId=user.id AND m.projectId=? AND user.revoked=0
-    LEFT JOIN assignments a ON a.projectId=m.projectId AND a.userId=m.userId
-    LEFT JOIN roles r ON r.id=a.roleId
-    WHERE user.id IN (${placeholders(people)})
-  `).all(projectId, ...people) : [];
-  const roleRows = roleIds.length ? db.prepare(`
-    SELECT r.id,r.tag,COUNT(user.id) AS count,MIN(user.displayName) AS holderName
-    FROM roles r
-    LEFT JOIN assignments a ON a.roleId=r.id AND a.projectId=?
-    LEFT JOIN memberships m ON m.projectId=a.projectId AND m.userId=a.userId
-    LEFT JOIN users user ON user.id=m.userId AND user.revoked=0
-    WHERE r.id IN (${placeholders(roleIds)}) GROUP BY r.id
-  `).all(projectId, ...roleIds) : [];
+  const personRows = people.length ? await db.all(
+    `SELECT u.id,u."displayName",r.tag FROM users u
+     LEFT JOIN memberships m ON m."userId"=u.id AND m."projectId"=? AND u.revoked=0
+     LEFT JOIN assignments a ON a."projectId"=m."projectId" AND a."userId"=m."userId"
+     LEFT JOIN roles r ON r.id=a."roleId"
+     WHERE u.id IN (${placeholders(people)})`,
+    projectId, ...people
+  ) : [];
+  const roleRows = roleIds.length ? await db.all(
+    `SELECT r.id,r.tag,COUNT(u.id)::int AS count,MIN(u."displayName") AS "holderName"
+     FROM roles r
+     LEFT JOIN assignments a ON a."roleId"=r.id AND a."projectId"=?
+     LEFT JOIN memberships m ON m."projectId"=a."projectId" AND m."userId"=a."userId"
+     LEFT JOIN users u ON u.id=m."userId" AND u.revoked=0
+     WHERE r.id IN (${placeholders(roleIds)}) GROUP BY r.id`,
+    projectId, ...roleIds
+  ) : [];
   const byPerson = new Map(personRows.map(person => [person.id, person]));
   const byRole = new Map(roleRows.map(role => [role.id, role]));
   function personLabel(id) {
@@ -45,7 +52,7 @@ function visible(row, actor, role) {
     (row.recipientId !== null ? row.recipientId === actor.id : row.targetRoleId === null || row.targetRoleId === role));
 }
 
-export function send(db, actor, projectId, role, key, body) {
+export async function send(db, actor, projectId, role, key, body) {
   fields(body, ['summary', 'targetRoleId', 'parentId', 'evidenceRefs', 'replyMode']);
   string(key, 128, 'Idempotency-Key');
   const summary = string(body.summary, 4000, 'summary');
@@ -62,7 +69,7 @@ export function send(db, actor, projectId, role, key, body) {
   let target = requestedTarget;
   let recipient = null;
   if (parentId !== null) {
-    const parent = db.prepare('SELECT targetRoleId,recipientId,author FROM messages WHERE projectId=? AND id=?').get(projectId, parentId);
+    const parent = await db.get('SELECT "targetRoleId","recipientId",author FROM messages WHERE "projectId"=? AND id=?', projectId, parentId);
     requireThat(visible(parent, actor, role), 404, 'Parent unavailable');
     if (replyMode === 'author') {
       recipient = parent.author;
@@ -74,51 +81,67 @@ export function send(db, actor, projectId, role, key, body) {
     }
   }
   const payload = JSON.stringify(replyMode === 'author' ? [summary, requestedTarget, parentId, refs, replyMode] : [summary, requestedTarget, parentId, refs]);
-  const prior = db.prepare('SELECT ' + columns + ',payload FROM messages WHERE projectId=? AND author=? AND sendKey=?').get(projectId, actor.id, key);
+  const prior = await db.get('SELECT ' + columns + ',payload FROM messages WHERE "projectId"=? AND author=? AND "sendKey"=?', projectId, actor.id, key);
   if (prior) {
     const { payload: original, ...message } = prior;
     requireThat(original === payload, 409, 'Idempotency key already used');
     return { created: false, message: output(message) };
   }
   if (recipient !== null && recipient !== 'owner') {
-    requireThat(db.prepare('SELECT 1 FROM memberships m JOIN users ON users.id=m.userId WHERE m.projectId=? AND m.userId=? AND users.revoked=0').get(projectId, recipient), 404, 'Recipient unavailable');
+    requireThat(
+      await db.get('SELECT 1 FROM memberships m JOIN users u ON u.id=m."userId" WHERE m."projectId"=? AND m."userId"=? AND u.revoked=0', projectId, recipient),
+      404,
+      'Recipient unavailable'
+    );
   }
   if (target !== null && parentId === null) {
-    requireThat(db.prepare('SELECT 1 FROM assignments JOIN users ON users.id=assignments.userId WHERE projectId=? AND roleId=? AND revoked=0').get(projectId, target), 404, 'Target role unavailable in project');
+    requireThat(
+      await db.get('SELECT 1 FROM assignments a JOIN users u ON u.id=a."userId" WHERE a."projectId"=? AND a."roleId"=? AND u.revoked=0', projectId, target),
+      404,
+      'Target role unavailable in project'
+    );
   }
-  const row = db.prepare('INSERT INTO messages(projectId,author,targetRoleId,recipientId,parentId,summary,evidenceRefs,sendKey,payload,createdAt) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING ' + columns)
-    .get(projectId, actor.id, target, recipient, parentId, summary, JSON.stringify(refs), key, payload, Date.now());
+  const row = await db.get(
+    'INSERT INTO messages("projectId",author,"targetRoleId","recipientId","parentId",summary,"evidenceRefs","sendKey",payload,"createdAt") VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING ' + columns,
+    projectId, actor.id, target, recipient, parentId, summary, JSON.stringify(refs), key, payload, Date.now()
+  );
   return { created: true, message: output(row) };
 }
 
-export function list(db, actor, projectId, role, query) {
+export async function list(db, actor, projectId, role, query) {
   const latest = query.get('order') === 'latest';
   const cursorKey = latest ? 'before' : 'after';
   const cursor = Number(query.get(cursorKey) ?? (latest ? Number.MAX_SAFE_INTEGER : 0));
   const limit = Number(query.get('limit') ?? 50);
   const unread = query.get('unread') === 'true';
   const keys = [...query.keys()];
-  requireThat(new Set(keys).size === keys.length && keys.every(key => [cursorKey, 'q','delivery','limit', 'unread', 'order'].includes(key)) &&
+  requireThat(new Set(keys).size === keys.length && keys.every(key => [cursorKey, 'q', 'delivery', 'limit', 'unread', 'order'].includes(key)) &&
     (!query.has('order') || latest) && (!query.has(cursorKey) || /^\d+$/.test(query.get(cursorKey))) &&
     (!query.has('unread') || ['true', 'false'].includes(query.get('unread'))) &&
     Number.isSafeInteger(cursor) && cursor >= (latest ? 1 : 0) && Number.isInteger(limit) && limit >= 1 && limit <= 100 && !(unread && actor.owner), 400, 'Invalid message query');
-  const term = query.has('q') ? string(query.get('q'),160,'search').trim() : '';
+  const term = query.has('q') ? string(query.get('q'), 160, 'search').trim() : '';
   const delivery = query.get('delivery');
-  requireThat([null,'general','role','author'].includes(delivery),400,'Invalid delivery');
-  const rows = db.prepare('SELECT ' + columns + ' FROM messages m WHERE projectId=? AND id' + (latest ? '<?' : '>?') + ' AND (? OR author=? OR recipientId=? OR (recipientId IS NULL AND (targetRoleId IS NULL OR targetRoleId=?))) AND (NOT ? OR (author<>? AND NOT EXISTS(SELECT 1 FROM receipts WHERE userId=? AND messageId=m.id)))' +
-    " AND (? IS NULL OR CASE WHEN recipientId IS NOT NULL THEN 'author' WHEN targetRoleId IS NOT NULL THEN 'role' ELSE 'general' END=?)" +
-    ' AND (instr(lower(summary),lower(?)) OR EXISTS (SELECT 1 FROM json_each(m.evidenceRefs) WHERE instr(lower(value),lower(?)))) ORDER BY id ' + (latest ? 'DESC' : 'ASC') + ' LIMIT ?')
-    .all(projectId, cursor, +Boolean(actor.owner), actor.id, actor.id, role, +unread, actor.id, actor.id, delivery, delivery, term, term, limit + 1);
+  requireThat([null, 'general', 'role', 'author'].includes(delivery), 400, 'Invalid delivery');
+  const rows = await db.all(
+    `SELECT ${columns} FROM messages m
+     WHERE "projectId"=? AND id${latest ? '<' : '>'}?
+       AND (?::boolean OR author=? OR "recipientId"=? OR ("recipientId" IS NULL AND ("targetRoleId" IS NULL OR "targetRoleId"=?::text)))
+       AND (NOT ?::boolean OR (author<>? AND NOT EXISTS(SELECT 1 FROM receipts WHERE "userId"=? AND "messageId"=m.id)))
+       AND (?::text IS NULL OR CASE WHEN "recipientId" IS NOT NULL THEN 'author' WHEN "targetRoleId" IS NOT NULL THEN 'role' ELSE 'general' END=?)
+       AND (strpos(LOWER(summary), LOWER(?)) > 0 OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(m."evidenceRefs"::jsonb) AS ref(value) WHERE strpos(LOWER(ref.value), LOWER(?)) > 0))
+     ORDER BY id ${latest ? 'DESC' : 'ASC'} LIMIT ?`,
+    projectId, cursor, Boolean(actor.owner), actor.id, actor.id, role, unread, actor.id, actor.id, delivery, delivery, term, term, limit + 1
+  );
   const more = rows.length > limit;
-  const messages = withDisplayLabels(db, projectId, rows.slice(0, limit));
+  const messages = await withDisplayLabels(db, projectId, rows.slice(0, limit));
   return { messages, [latest ? 'nextBefore' : 'nextAfter']: more ? messages.at(-1).id : null };
 }
 
-export function markRead(db, actor, projectId, role, id) {
+export async function markRead(db, actor, projectId, role, id) {
   requireThat(!actor.owner, 403, 'User identity required');
   requireThat(Number.isSafeInteger(id) && id > 0, 400, 'Invalid message ID');
-  const row = db.prepare('SELECT author,targetRoleId,recipientId FROM messages WHERE projectId=? AND id=?').get(projectId, id);
+  const row = await db.get('SELECT author,"targetRoleId","recipientId" FROM messages WHERE "projectId"=? AND id=?', projectId, id);
   requireThat(visible(row, actor, role), 404, 'Message unavailable');
-  db.prepare('INSERT INTO receipts VALUES(?,?) ON CONFLICT DO NOTHING').run(actor.id, id);
+  await db.run('INSERT INTO receipts("userId","messageId") VALUES(?,?) ON CONFLICT DO NOTHING', actor.id, id);
   return { id, read: true };
 }
